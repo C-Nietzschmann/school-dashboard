@@ -228,6 +228,14 @@ test('fixing mistakes and correcting the marks both raise your level', async () 
   assert.equal(P.mastery(MONDAY).subjects.maths.dominant, null, 'no lost marks left, so no error pattern');
 });
 
+test('boundaries.set gives a subject its own grade boundaries', async () => {
+  const S = fixture();
+  await applyOps(S, [{ id: 'b', type: 'boundaries.set', subjectId: 'physics', boundaries: { 'A*': 79, A: 66, B: 57, C: 48, D: 40, E: 32 }, note: 'WPH11–13 average' }], { date: MONDAY, store: memStore() });
+  assert.equal(at(S).gradeFor(70, 'physics'), 'A');
+  assert.equal(at(S).gradeFor(70, 'maths'), at(S).gradeFor(70), 'other subjects keep the shared row');
+  assert.equal(S.settings.boundariesNotes.physics, 'WPH11–13 average');
+});
+
 test('week.set fixes which rota week a date is in', async () => {
   const S = fixture();
   await applyOps(S, [{ id: 'w', type: 'week.set', date: '2026-11-11', week: 'A' }], { date: MONDAY, store: memStore() });

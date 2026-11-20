@@ -4617,14 +4617,14 @@ function paperSheet(id) {
         ${ex ? '<button class="btn danger" data-act="paper-delete" data-armed="0">Delete</button>' : ''}</div>
     </div>`);
 }
-function paperPctLine(mark, total) {
+function paperPctLine(mark, total, subjectId = $('#pSubject')?.value) {
   const m = Number(mark), t = Number(total);
   if (!(t > 0) || mark === '' || !(m >= 0)) return '';
   if (m > t) return 'Your mark is more than the total.';
   const pct = m / t * 100;
-  return `${fmtN(Math.round(pct * 10) / 10)}%${gradeOf(pct) ? ' · grade ' + gradeOf(pct) : ''}`;
+  return `${fmtN(Math.round(pct * 10) / 10)}%${gradeOf(pct, subjectId) ? ' · grade ' + gradeOf(pct, subjectId) : ''}`;
 }
-const withPct = (p) => Object.assign(p, { pct: p.total > 0 ? Math.round(p.mark / p.total * 1000) / 10 : null, grade: p.total > 0 ? gradeOf(p.mark / p.total * 100) || null : null });
+const withPct = (p) => Object.assign(p, { pct: p.total > 0 ? Math.round(p.mark / p.total * 1000) / 10 : null, grade: p.total > 0 ? gradeOf(p.mark / p.total * 100, p.subjectId) || null : null });
 // pages added from the Papers tab are a test paper, named as you named it there
 function paperReview(r) {
   const w = APP.work;
@@ -4635,8 +4635,8 @@ function paperReview(r) {
   if (w.paperName) r.title = w.paperName;
 }
 // the dashboard's grade boundaries, the same ones its On track tab uses
-function gradeOf(pct) {
-  const b = Object.entries(APP.data?.boundaries || {}).sort((x, y) => y[1] - x[1]);
+function gradeOf(pct, subjectId) {
+  const b = Object.entries(APP.data?.boundariesBySubject?.[subjectId] || APP.data?.boundaries || {}).sort((x, y) => y[1] - x[1]);
   if (!b.length) return '';
   for (const [g, cut] of b) if (pct >= cut) return g;
   return 'U';

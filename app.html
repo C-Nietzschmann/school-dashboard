@@ -479,7 +479,7 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>
 /* @inline lib/plan.mjs */
 const PLANNER = createPlanner(() => S);
 const { DAY, isoOf, todayISO, parseD, daysBetween, toMins, hhmm, dayKeyOf, addDays,
-  subjectById, topicById, CAL, holidayOn, termOn, priorityOf, revisionQueue, gradeFor,
+  subjectById, topicById, CAL, holidayOn, termOn, priorityOf, revisionQueue, gradeFor, boundsFor,
   workloadPlan, predictedFor, projectedPct, igcseBaselineFor, minutesThisWeek, cardsDue, lostMarks, weakSpots, phaseOf,
   studyPlan, weekOf, dayPlan, mergedDay, lessonsOn, isStudySlot, taskScore, openMistakes, mastery,
   studyOptions } = PLANNER;
@@ -655,7 +655,7 @@ function igcseSummary() {
    short, or null when there is nothing to predict from yet. */
 function gradeGap(subjectId, want) {
   const p = subjectById(subjectId) ? predictedFor(subjectId) : null;
-  const g = p == null ? null : gradeFor(p);
+  const g = p == null ? null : gradeFor(p, subjectId);
   return { g, gap: g == null ? null : Math.max(0, gradeRank(want) - gradeRank(g)) };
 }
 const gradeGapHtml = ({ g, gap }) => g == null
@@ -667,7 +667,7 @@ function trackStatus(subjectId) {
   const pct = predictedFor(subjectId);
   const subj = subjectById(subjectId);
   if (pct == null) return { pct: null, grade: null, target: subj.target, state: 'nodata' };
-  const grade = gradeFor(pct);
+  const grade = gradeFor(pct, subjectId);
   if (subj.locked) return { pct, grade: subj.target, target: subj.target, state: 'locked' };
   const diff = gradeRank(grade) - gradeRank(subj.target);
   return { pct, grade, target: subj.target,
@@ -723,7 +723,7 @@ function barChart(rows, { max = null, unit = '' } = {}) {
 
 // One small multiple per subject — a single series per panel, so identity never
 // rests on telling two colours apart.
-function sparkline(points, color, { w = 220, h = 46 } = {}) {
+function sparkline(points, color, { w = 220, h = 46, aLine = S.settings.boundaries.A } = {}) {
   if (points.length === 0) return '';
   if (points.length === 1) {
     return `<svg class="chart-svg" viewBox="0 0 ${w} ${h}"><circle cx="${w/2}" cy="${h/2}" r="3.5" fill="${color}"/></svg>`;
@@ -735,7 +735,7 @@ function sparkline(points, color, { w = 220, h = 46 } = {}) {
   const Y = (v) => h - pad - (Math.max(0, Math.min(100, v)) / 100) * (h - pad * 2);
   const d = points.map((p, i) => `${i ? 'L' : 'M'}${X(parseD(p.date).getTime()).toFixed(1)},${Y(p.pct).toFixed(1)}`).join(' ');
   return `<svg class="chart-svg" viewBox="0 0 ${w} ${h}" role="img">
-    <line x1="${pad}" y1="${Y(S.settings.boundaries.A)}" x2="${w-pad}" y2="${Y(S.settings.boundaries.A)}"
+    <line x1="${pad}" y1="${Y(aLine)}" x2="${w-pad}" y2="${Y(aLine)}"
           class="grid-line" stroke-dasharray="2 3"></line>
     <path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
     ${points.map((p) => `<circle cx="${X(parseD(p.date).getTime()).toFixed(1)}" cy="${Y(p.pct).toFixed(1)}"
@@ -1173,7 +1173,7 @@ views.track = () => {
         </span>
         <span class="spark-val">${last ? last.pct.toFixed(0) + '%' : '—'}</span>
       </div>
-      ${pts.length ? sparkline(pts, colorOf(s.id))
+      ${pts.length ? sparkline(pts, colorOf(s.id), { aLine: boundsFor(s.id).A })
         : '<div style="height:46px;display:flex;align-items:center;color:var(--text-muted);font-size:12px">no papers logged</div>'}
       <div style="font-size:11px;color:var(--text-muted);margin-top:2px">${pts.length} paper${pts.length===1?'':'s'} · dashed line = grade A</div>
     </div>`;
@@ -1219,10 +1219,19 @@ views.track = () => {
         </tr>`;
       }).join('')}</tbody>
     </table>
-    <div class="form-row" style="max-width:640px">
-      ${Object.keys(S.settings.boundaries).map((g) => `<label class="f">Grade ${g} ≥
-        <input type="number" min="0" max="100" value="${S.settings.boundaries[g]}" data-bound="${g}" class="num"></label>`).join('')}
-    </div>
+    <h3 style="margin:16px 0 4px">Grade boundaries per subject (% of the paper)</h3>
+    <div class="hint">${S.settings.boundariesSource ? esc(S.settings.boundariesSource) : 'From your board\'s published boundaries where set; a subject without its own uses the shared row.'}</div>
+    <table>
+      <thead><tr><th>Subject</th>${['A*','A','B','C','D','E'].map((g) => `<th class="num">${g}</th>`).join('')}</tr></thead>
+      <tbody>${S.subjects.map((s) => {
+        const own = S.settings.boundariesBySubject?.[s.id];
+        return `<tr><td><span class="row" style="gap:8px"><span class="dot" style="background:${colorOf(s.id)}"></span>${esc(s.name)}</span>${S.settings.boundariesNotes?.[s.id] ? `<div class="hint" style="margin:2px 0 0">${esc(S.settings.boundariesNotes[s.id])}</div>` : ''}</td>
+          ${['A*','A','B','C','D','E'].map((g) => `<td class="num"><input type="number" min="0" max="100" step="0.5" value="${boundsFor(s.id)[g] ?? ''}"
+            data-bound-subj="${s.id}" data-bound="${g}" class="num" style="width:58px;padding:4px 6px${own ? '' : ';opacity:.6'}"></td>`).join('')}</tr>`;
+      }).join('')}
+      <tr><td class="hint">Shared (fallback)</td>${['A*','A','B','C','D','E'].map((g) => `<td class="num"><input type="number" min="0" max="100" value="${S.settings.boundaries[g] ?? ''}" data-bound="${g}" class="num" style="width:58px;padding:4px 6px"></td>`).join('')}</tr>
+      </tbody>
+    </table>
   </div>`;
 };
 
@@ -1357,7 +1366,7 @@ views.papers = () => {
           <td>${esc(p.name)}${paperTag(p) ? ` <span class="hint" style="display:inline">· ${paperTag(p)}</span>` : ''}</td>
           <td class="num">${p.mark}/${p.total}</td>
           <td class="num">${pct.toFixed(0)}%</td>
-          <td><span class="pill">${gradeFor(pct)}</span></td>
+          <td><span class="pill">${gradeFor(pct, p.subjectId)}</span></td>
           <td style="width:34px"><button class="btn ghost sm" data-ppdel="${p.id}">✕</button></td>
         </tr>`;
       }).join('')}</tbody></table>` : '<div class="empty">No scores yet.</div>'}
@@ -1854,7 +1863,7 @@ views.uni = () => {
     const base = igcseBaselineFor(s.id);
     const pred = predictedFor(s.id);
     const n = S.papers.filter((p) => p.subjectId === s.id && p.total > 0).length;
-    const gap = s.locked || pred == null ? null : gradeRank(gradeFor(pred)) - gradeRank(s.target);
+    const gap = s.locked || pred == null ? null : gradeRank(gradeFor(pred, s.id)) - gradeRank(s.target);
     return { s, base, pred, n, gap };
   });
   const short = rows.filter((r) => r.gap !== null && r.gap < 0)
@@ -1951,9 +1960,9 @@ views.uni = () => {
       <tbody>${rows.map(({ s, base, pred, n, gap }) => `
         <tr>
           <td><span class="row" style="gap:8px"><span class="dot" style="background:${colorOf(s.id)}"></span>${esc(s.name)}</span></td>
-          <td class="num">${base ? gradeFor(base.pct) + (base.direct ? '' : ' *') : '—'}</td>
+          <td class="num">${base ? gradeFor(base.pct, s.id) + (base.direct ? '' : ' *') : '—'}</td>
           <td class="num">${n || '—'}</td>
-          <td class="num"><b>${pred == null ? '—' : gradeFor(pred)}</b>
+          <td class="num"><b>${pred == null ? '—' : gradeFor(pred, s.id)}</b>
             <span style="color:var(--text-muted)">${pred == null ? '' : ' · ' + pred.toFixed(0) + '%'}</span></td>
           <td class="num">${esc(s.target)}</td>
           <td>${gap === null ? '' : gap >= 0
@@ -1972,9 +1981,9 @@ views.uni = () => {
       ${short.map(({ s, base, gap }) => `
         <div class="finding">
           <span class="dot" style="background:${colorOf(s.id)};margin-top:6px"></span>
-          <div><b>${esc(s.name)}</b> — predicted ${gradeFor(predictedFor(s.id))} against ${art(esc(s.target))} target.
+          <div><b>${esc(s.name)}</b> — predicted ${gradeFor(predictedFor(s.id), s.id)} against ${art(esc(s.target))} target.
           ${base && base.direct
-            ? `Your IGCSE baseline is ${art(gradeFor(base.pct))}, so this is the jump that needs the work, not the one that will come free.`
+            ? `Your IGCSE baseline is ${art(gradeFor(base.pct, s.id))}, so this is the jump that needs the work, not the one that will come free.`
             : 'No direct IGCSE baseline, so this prediction is the least certain on the page — log papers early.'}</div>
         </div>`).join('')}` : ''}
     ${over.length ? `
@@ -1982,7 +1991,7 @@ views.uni = () => {
       ${over.map(({ s, pred }) => `
         <div class="finding">
           <span class="dot" style="background:${colorOf(s.id)};margin-top:6px"></span>
-          <div><b>${esc(s.name)}</b> — you're predicted ${gradeFor(pred)} but only targeting ${esc(s.target)}.
+          <div><b>${esc(s.name)}</b> — you're predicted ${gradeFor(pred, s.id)} but only targeting ${esc(s.target)}.
           Raise the target on the On track tab, or the dashboard will keep telling you you're fine.</div>
         </div>`).join('')}` : ''}
     ${!short.length && !over.length ? '<div class="empty">Every subject is sitting on its target.</div>' : ''}
@@ -2014,7 +2023,7 @@ views.uni = () => {
         <tbody>${plan.map((p) => `
           <tr>
             <td><span class="row" style="gap:8px"><span class="dot" style="background:${colorOf(p.s.id)}"></span>${esc(p.s.name)}</span></td>
-            <td class="num">${p.pred == null ? '—' : gradeFor(p.pred)}</td>
+            <td class="num">${p.pred == null ? '—' : gradeFor(p.pred, p.s.id)}</td>
             <td class="num">${esc(p.s.target)}</td>
             <td class="num"><b>${p.hours.toFixed(1)} h</b></td>
             <td><div class="hbar"><span style="width:${(p.hours / max * 100).toFixed(1)}%;background:${colorOf(p.s.id)}"></span></div></td>
@@ -3083,6 +3092,11 @@ document.addEventListener('change', (e) => {
   });
   if (t.dataset.target) return mutate(() => { subjectById(t.dataset.target).target = t.value; });
   if (t.dataset.hours)  return mutate(() => { subjectById(t.dataset.hours).weeklyHours = Number(t.value) || 0; });
+  if (t.dataset.boundSubj) return mutate(() => {   // editing a subject's row gives it its own copy
+    const all = (S.settings.boundariesBySubject ||= {});
+    const row = (all[t.dataset.boundSubj] ||= { ...boundsFor(t.dataset.boundSubj) });
+    row[t.dataset.bound] = Number(t.value) || 0;
+  });
   if (t.dataset.bound)  return mutate(() => { S.settings.boundaries[t.dataset.bound] = Number(t.value) || 0; });
 });
 
@@ -3414,7 +3428,7 @@ function baseContext() {
   return igcseSummary() + '\n'
     + S.subjects.map((s) => {
         const pr = predictedFor(s.id);
-        return `${s.name}: predicted ${pr == null ? 'no data' : gradeFor(pr)}, target ${s.target}${s.locked ? ' (locked)' : ''}`;
+        return `${s.name}: predicted ${pr == null ? 'no data' : gradeFor(pr, s.id)}, target ${s.target}${s.locked ? ' (locked)' : ''}`;
       }).join('\n');
 }
 
@@ -3510,7 +3524,7 @@ function coachReplan(btn) {
     + p.blocks.map((b) => `${b.mins}min ${b.title}`).join('; ')).join('\n');
   const preds = S.subjects.map((s) => {
     const pr = predictedFor(s.id);
-    return `${s.name}: predicted ${pr == null ? '?' : gradeFor(pr)}, target ${s.target}`;
+    return `${s.name}: predicted ${pr == null ? '?' : gradeFor(pr, s.id)}, target ${s.target}`;
   }).join('\n');
 
   runCoach([PREAMBLE, '', igcseSummary(), '',
