@@ -19,6 +19,7 @@ import { notionSearch, classroomWork, goodnotesScan, integrationStatus } from '.
 import { todayPayload, weekPayload, summarize, applyOps, getAttempt, uploadsList, readQueue, routePayload, routeFull, archiveStale, OP_TYPES, loadAppToken, rotateAppToken,
   loadMailToken, rotateMailToken } from './lib/companion.mjs';
 import { createMcpServer } from './lib/mcp.mjs';
+import { studyTime, minutesSince } from './lib/ypt.mjs';
 import { inlineModules } from './lib/inline.mjs';
 
 // ROOT is the checkout, and only ever serves code: app.html, login.html, icons.
@@ -294,7 +295,8 @@ function widgetPayload(S) {
 
   const weekStart = new Date(); weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7));
   const from = iso(weekStart);
-  const mins = S.sessions.filter((x) => x.date >= from).reduce((a, x) => a + (Number(x.minutes) || 0), 0);
+  // YPT timer time and the dashboard's own log, never the same hour twice
+  const mins = minutesSince(S, from, today);
   const term = termOn(today);
 
   return {
@@ -347,7 +349,9 @@ const mcp = createMcpServer({
     + 'Drive; read them by driveId through the Google Drive connector). When the student asks you to read '
     + 'their notes, worksheet or work ("read my notes", "what is waiting"), call read_queue: it shows the '
     + 'pages the companion app could not show Claude, as pictures, and says exactly what to save. Every change '
-    + 'needs a unique id; resending the same id is harmless.',
+    + 'needs a unique id; resending the same id is harmless. The student times study with YPT (Yeolpumta), which has no API: '
+    + 'when they share a YPT stats screenshot, read the minutes per subject per day and send them with apply_changes ypt.import; '
+    + 'get_study_time reads study time by day and subject.',
   tools: [
     {
       name: 'get_today',
@@ -425,7 +429,10 @@ const mcp = createMcpServer({
         + '{requestId}; read.cancel {requestId}; mail.done {mailIds, result?} (school emails from read_queue, once '
         + 'what matters is added); mail.settings {settings:{ignoreClassroom?: [subjectIds], note?}}; notice.add '
         + '{notice:{title, text, subjectId?, from?, until?: YYYY-MM-DD, mailId?}} (an important message, shown at the '
-        + 'top of the day until it stops mattering); notice.dismiss {noticeId}. Returns one result per op.',
+        + 'top of the day until it stops mattering); notice.dismiss {noticeId}; '
+        + 'ypt.import {days:[{date, total? (YPT\'s day total, minutes), subjects:[{name (as YPT shows it), minutes, subjectId?}]}], map?: {"YPT name": subjectId}} '
+        + '(study time read off a YPT (Yeolpumta) timer screenshot: convert h:mm to minutes; a day sent again replaces that day; '
+        + 'map remembers which dashboard subject a YPT name means). Returns one result per op.',
       inputSchema: { type: 'object', required: ['ops'], properties: {
         ops: { type: 'array', maxItems: 50, items: { type: 'object', required: ['id', 'type'],
           properties: { id: { type: 'string' }, type: { type: 'string', description: 'one of: ' + OP_TYPES.join(', ') } } } },
@@ -464,6 +471,21 @@ const mcp = createMcpServer({
         worksheetId: { type: 'string' }, noteId: { type: 'string' } } },
       annotations: { readOnlyHint: true },
       handler: (a) => appAttempt(a),
+    },
+    {
+      name: 'get_study_time',
+      title: 'Study time by day and subject',
+      description: 'How long the student studied, per day and per subject, between from and to (default the last 7 days): '
+        + 'time from the YPT (Yeolpumta) study timer, imported with apply_changes ypt.import, next to the time the dashboard '
+        + 'logged itself (ticked study periods, uploads, sessions). minutes is the larger of the two for each day and subject, '
+        + 'so an hour timed in YPT and ticked on the dashboard counts once. lastYptDay says how fresh the YPT data is.',
+      inputSchema: { type: 'object', properties: {
+        from: { type: 'string', description: 'YYYY-MM-DD first day; default 6 days before to' },
+        to: { type: 'string', description: 'YYYY-MM-DD last day; default today' },
+        date: { type: 'string', description: 'YYYY-MM-DD local today' },
+      } },
+      annotations: { readOnlyHint: true },
+      handler: async (a) => studyTime(await loadState(), a),
     },
     {
       name: 'read_queue',
